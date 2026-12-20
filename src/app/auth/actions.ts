@@ -29,7 +29,7 @@ export async function login(_: FormState, form: FormData): Promise<FormState> {
   if (!parsed.success) return { fields: fieldErrors(parsed.error) };
   const { error } = await (await supabaseForUser()).auth.signInWithPassword(parsed.data);
   if (error?.code === "email_not_confirmed") return { error: "Emailmu belum dikonfirmasi. Buka tautan di email pendaftaran dulu." };
-  if (error) return { error: "Email atau kata sandi salah." };
+  if (error) return { error: "Email atau kata sandi salah. Kalau dulu daftar lewat Google, pakai tombol Google." };
   redirect(safeNext(form.get("next")));
 }
 
@@ -44,8 +44,12 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
     return { error: "Akun belum bisa dibuat. Coba lagi nanti, atau pakai demo untuk melihat aplikasinya." };
   }
   if (data.session) redirect(APP_HOME);
-  // The same answer whether or not the address already has an account.
-  return { success: "Cek emailmu dan buka tautan konfirmasi untuk menyelesaikan pendaftaran." };
+  // Supabase sends nothing when the address already has an account (for example one made with Google),
+  // so the answer covers both cases without saying which one this is.
+  return {
+    success:
+      "Kalau email ini baru, tautan konfirmasi sudah dikirim. Cek juga folder Spam. Kalau email ini pernah dipakai, termasuk lewat Google, tidak ada email baru: langsung masuk saja.",
+  };
 }
 
 export async function loginWithGoogle(form: FormData) {
