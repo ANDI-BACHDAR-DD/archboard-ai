@@ -93,7 +93,14 @@ const INSTRUCTIONS: Record<CompileTarget, string> = {
 };
 
 /** `model` is tried first. Later entries are used only when the one before answers that it is overloaded. */
-type Options = { model: LanguageModel | LanguageModel[]; target: CompileTarget; graph: Graph; signal?: AbortSignal };
+type Options = {
+  model: LanguageModel | LanguageModel[];
+  target: CompileTarget;
+  graph: Graph;
+  signal?: AbortSignal;
+  /** How long a model may take while another is still waiting behind it. Only tests change this. */
+  patienceMs?: number;
+};
 
 /** True when the diagram holds nothing this target can be built from. Cheaper than asking the model to say so. */
 export function nothingToCompile(target: CompileTarget, semantic: SemanticModel): string | null {
@@ -108,7 +115,7 @@ export function nothingToCompile(target: CompileTarget, semantic: SemanticModel)
 const DEADLINE_MS = 52_000;
 const MIN_RETRY_MS = 14_000;
 
-export async function compileDiagram({ model: given, target, graph, signal }: Options): Promise<CompileResult> {
+export async function compileDiagram({ model: given, target, graph, signal, patienceMs = 25_000 }: Options): Promise<CompileResult> {
   const candidates = Array.isArray(given) ? given : [given];
   const modelName = (m: LanguageModel) => (typeof m === "string" ? m : m.modelId);
   const semantic = extractSemantic(graph);
@@ -142,9 +149,13 @@ export async function compileDiagram({ model: given, target, graph, signal }: Op
     return { output, problems };
   }
 
-  async function generateWith<O>(schema: z.ZodType<O>, text: string, timeoutMs: number, outer?: AbortSignal): Promise<O> {
+  async function generateWith<O>(schema: z.ZodType<O>, text: string, maxMs: number, outer?: AbortSignal): Promise<O> {
     for (const [index, model] of candidates.entries()) {
       const last = index === candidates.length - 1;
+      // A model that is slow or overloaded must not use up the time the next one needs, so it only gets part of what is left.
+      const left = Math.min(maxMs, DEADLINE_MS - (Date.now() - started));
+      if (left < 4_000) break;
+      const timeoutMs = last ? left : Math.min(left, patienceMs);
       try {
         const { output } = await generateText({
           model, output: Output.object({ schema }), system: SYSTEM, prompt: text, temperature: 0.2,
@@ -157,11 +168,12 @@ export async function compileDiagram({ model: given, target, graph, signal }: Op
         return output;
       } catch (error) {
         const failure = toAppError(error);
-        if (failure.code !== "AI_BUSY" || last) throw failure;
-        log("warn", "ai.fallback", { from: modelName(model), to: modelName(candidates[index + 1]!) });
+        // A person who closed the drawer is gone, so there is nobody to try another model for.
+        if (outer?.aborted || last || (failure.code !== "AI_BUSY" && failure.code !== "AI_TIMEOUT")) throw failure;
+        log("warn", "ai.fallback", { from: modelName(model), to: modelName(candidates[index + 1]!), reason: failure.code });
       }
     }
-    throw new AppError(503, "AI_BUSY", "Layanan AI sedang sibuk. Tunggu sebentar lalu coba lagi.");
+    throw new AppError(504, "AI_TIMEOUT", "AI terlalu lama menjawab. Coba lagi, atau kompilasi diagram yang lebih kecil.");
   }
 
   const cut = (list: string[], count = 8) => list.map((n) => n.trim().slice(0, 300)).filter(Boolean).slice(0, count);

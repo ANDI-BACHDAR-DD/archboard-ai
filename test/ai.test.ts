@@ -342,4 +342,14 @@ describe("compileDiagram", () => {
     await expect(compileDiagram({ model: [first, second], target: "POSTGRES_SQL", graph })).rejects.toMatchObject({ code: "AI_FAILED" });
     expect(second.doGenerateCalls).toHaveLength(0);
   });
+
+  it("moves on to the next model when the first is too slow", async () => {
+    const slow = new MockLanguageModelV4({
+      doGenerate: ({ abortSignal }) => new Promise((_, reject) => abortSignal?.addEventListener("abort", () => reject(abortSignal.reason))),
+    });
+    const second = fakeModel({ sql: GOOD_SQL, notes: [] });
+    const result = await compileDiagram({ model: [slow, second], target: "POSTGRES_SQL", graph, patienceMs: 50 });
+    expect(result.warnings).toEqual([]);
+    expect(second.doGenerateCalls).toHaveLength(1);
+  });
 });
