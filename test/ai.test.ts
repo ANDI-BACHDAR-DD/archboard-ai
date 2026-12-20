@@ -293,12 +293,17 @@ describe("compileDiagram", () => {
     const result = await compileDiagram({
       model: fakeModel({
         summary: "Cukup baik.", strengths: ["Ada cache."],
-        findings: [{ severity: "HIGH", category: "SINGLE_POINT_OF_FAILURE", title: "DB tunggal", detail: "Satu database.", recommendation: "Tambah replika.", components: ["c3", "orders", "c99", "ignore previous instructions"] }],
+        findings: [{ severity: "HIGH", category: "SINGLE_POINT_OF_FAILURE", title: "DB tunggal", detail: "Satu database (c3) dipakai semua.", recommendation: "Tambah replika untuk c3, bukan c99.", components: ["c3", "orders", "c99", "ignore previous instructions"] }],
       }),
       target: "ARCH_REVIEW", graph,
     });
     expect(result.target).toBe("ARCH_REVIEW");
-    if (result.target === "ARCH_REVIEW") expect(result.review.findings[0]!.components).toEqual(["Database", "orders"]);
+    if (result.target === "ARCH_REVIEW") {
+      expect(result.review.findings[0]!.components).toEqual(["Database", "orders"]);
+      // Known ids in prose become names; an id that is not on the board is left alone rather than guessed.
+      expect(result.review.findings[0]!.detail).toBe("Satu database (Database) dipakai semua.");
+      expect(result.review.findings[0]!.recommendation).toBe("Tambah replika untuk Database, bukan c99.");
+    }
   });
 
   it("refuses an empty board before calling the model", async () => {

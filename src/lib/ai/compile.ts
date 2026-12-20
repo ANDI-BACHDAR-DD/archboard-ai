@@ -90,7 +90,7 @@ const INSTRUCTIONS: Record<CompileTarget, string> = {
 - Read secrets from the environment with \${VAR:-default}. Never write real credentials. Do not use privileged, network_mode: host or mounts of the docker socket.`,
   ARCH_REVIEW: `Review this design as a senior architect. Look for single points of failure, missing caches or queues where connections suggest heavy or slow work, missing database indexes (foreign keys, unique lookups), missing security layers, and data-model problems.
 - Only report problems the diagram actually shows. Do not pad: three to eight findings, most severe first.
-- Every finding names the affected components by id (c1, c2, ...) or table name.
+- Every finding lists the affected components by id (c1, c2, ...) or table name in its components field. In the prose (summary, title, detail, recommendation) always write the component's name, never its id.
 - Strengths are things the design already does well.
 - Write everything in Indonesian.`,
 };
@@ -201,15 +201,17 @@ export async function compileDiagram({ model: given, target, graph, signal, pati
     case "ARCH_REVIEW": {
       const names = new Map<string, string>([...semantic.architecture.components.map((c) => [c.id, c.name] as const), ...semantic.database.tables.map((t) => [t.name, t.name] as const)]);
       const { output } = await run(reviewOutput, () => []);
+      // The model sometimes writes "(c9)" inside a sentence. Readers know components by name, so ids in prose are swapped for names.
+      const prose = (text: string, max: number) => text.replace(/\bc\d+\b/g, (id) => names.get(id) ?? id).trim().slice(0, max);
       const review: Review = {
-        summary: output.summary.trim().slice(0, 700),
-        strengths: cut(output.strengths, 6),
+        summary: prose(output.summary, 700),
+        strengths: cut(output.strengths.map((t) => prose(t, 300)), 6),
         // An id the model made up is dropped rather than shown, so a finding never points at something that is not on the board.
         findings: output.findings.slice(0, 10).map((f) => ({
           ...f,
-          title: f.title.trim().slice(0, 120),
-          detail: f.detail.trim().slice(0, 700),
-          recommendation: f.recommendation.trim().slice(0, 600),
+          title: prose(f.title, 120),
+          detail: prose(f.detail, 700),
+          recommendation: prose(f.recommendation, 600),
           components: [...new Set(f.components.map((c) => names.get(c.trim())).filter((c): c is string => !!c))].slice(0, 8),
         })),
       };
