@@ -1,0 +1,64 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans/wdth.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+
+@theme {
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+  /* Only for things that are code: column types, SQL, identifiers. */
+  --font-code: "JetBrains Mono Variable", ui-monospace, monospace;
+  --color-ink: #17212b;
+  --color-muted: #566270;
+  --color-line: #cfd6dd;
+  --color-board: #e7ecef;
+  --color-grid: #c9d2d9;
+  --color-paper: #ffffff;
+  /* Whiteboard marker green: primary actions and the "saved" state. */
+  --color-marker: #0b6b53;
+  --color-marker-dark: #08523f;
+  --color-marker-soft: #d8efe7;
+  --color-fail: #b42318;
+  --color-fail-soft: #fde8e6;
+  --color-note: #fff1a8;
+  /* Collaborator colours. Each person on a board gets one, for their cursor and avatar ring. */
+  --color-peer-1: #d6336c;
+  --color-peer-2: #1c64d9;
+  --color-peer-3: #b26a00;
+  --color-peer-4: #0f8a7e;
+  --color-peer-5: #7048e8;
+  --color-peer-6: #c2410c;
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+  html { color-scheme: only light; }
+  body { background: var(--color-board); color: var(--color-ink); font-family: var(--font-sans); font-variation-settings: "wdth" 100; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li, dd { text-wrap: pretty; }
+  time, table, .num { font-variant-numeric: tabular-nums; }
+  button:not(:disabled), [role="button"], summary, select { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--color-peer-2); outline-offset: 2px; }
+}
+
+@utility dot-grid {
+  background-color: var(--color-board);
+  background-image: radial-gradient(var(--color-grid) 1.2px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+}
+
+/* The landing page's one moment of motion: two collaborators working on the same diagram. */
+@keyframes cursor-a {
+  0%, 8% { transform: translate(0, 0); }
+  30%, 46% { transform: translate(214px, 112px); }
+  70%, 84% { transform: translate(120px, 214px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes cursor-b {
+  0%, 12% { transform: translate(0, 0); }
+  36%, 52% { transform: translate(-188px, 40px); }
+  74%, 88% { transform: translate(-96px, -88px); }
+  100% { transform: translate(0, 0); }
+}
