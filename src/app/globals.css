@@ -62,3 +62,21 @@
   74%, 88% { transform: translate(-96px, -88px); }
   100% { transform: translate(0, 0); }
 }
+
+/* Editor ------------------------------------------------------------------------------------------------------ */
+.react-flow { --xy-node-border-radius: 10px; --xy-selection-background-color: rgb(28 100 217 / 0.08); --xy-selection-border: 1px solid #1c64d9; font-family: var(--font-sans); }
+.react-flow__node { font-family: var(--font-sans); }
+/* The node draws its own frame; React Flow's default one would sit around it. */
+.react-flow__node-architecture, .react-flow__node-erdTable, .react-flow__node-sticky, .react-flow__node-section { border: 0; padding: 0; background: transparent; box-shadow: none; }
+.react-flow__attribution { background: transparent; font-size: 10px; }
+.react-flow__controls { box-shadow: 0 1px 3px rgb(23 33 43 / 0.15); border-radius: 8px; overflow: hidden; }
+.react-flow__minimap { border: 1px solid var(--color-line); border-radius: 8px; overflow: hidden; }
+
+/* Handles appear where they can be used: on the node under the pointer, or the one that is selected. */
+.react-flow .arch-handle, .react-flow .column-handle {
+  width: 10px; height: 10px; border: 2px solid #1c64d9; background: #fff; opacity: 0; transition: opacity 120ms;
+}
+.react-flow .column-handle { width: 8px; height: 8px; }
+.react-flow__node:hover .arch-handle, .react-flow__node.selected .arch-handle,
+.react-flow__node-erdTable li:hover .column-handle, .react-flow__handle.connectingto, .react-flow__handle.connectingfrom { opacity: 1; }
+.react-flow__handle.connectionindicator { cursor: crosshair; }

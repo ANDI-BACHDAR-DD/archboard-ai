@@ -6,7 +6,7 @@ export type Box = { x: number; y: number; width: number; height: number };
 export const NODE_SIZE = {
   architecture: { width: 220, height: 88 },
   sticky: { width: 210, height: 120 },
-  tableWidth: 270,
+  tableWidth: 300,
   tableHeader: 40,
   tableRow: 28,
 } as const;

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { createBoard, deleteBoard, duplicateBoard, listBoards, listCollaborators, openBoard, removeCollaborator, renameBoard, setAccessMode, setCollaboratorRole } from "@/lib/boards";
+import { createBoard, deleteBoard, saveGraph, duplicateBoard, listBoards, listCollaborators, openBoard, removeCollaborator, renameBoard, setAccessMode, setCollaboratorRole } from "@/lib/boards";
 import { asServer } from "@/lib/db/client";
 import { boards } from "@/lib/db/schema";
 import { AppError } from "@/lib/errors";
@@ -101,5 +101,23 @@ describe("boards", () => {
     const id = await createBoard(owner.id, { title: "Rusak", templateType: "BLANK" });
     await asServer((tx) => tx.update(boards).set({ graphData: { nodes: [{ id: "x", type: "unknown" }], edges: [] } }).where(eq(boards.id, id)));
     expect(await openBoard(owner.id, id)).toMatchObject({ graphValid: false, graph: { nodes: [], edges: [] } });
+  });
+
+  it("saves a diagram for the owner and editors, never for viewers", async () => {
+    const owner = await signUp();
+    const editor = await signUp();
+    const viewer = await signUp();
+    const id = await createBoard(owner.id, { title: "Simpan", templateType: "BLANK" });
+    const graph = { nodes: [{ id: "n1", type: "sticky" as const, position: { x: 1, y: 2 }, data: { text: "hai", color: "yellow" as const } }], edges: [] };
+
+    await setAccessMode(owner.id, id, "PUBLIC_VIEW");
+    await openBoard(viewer.id, id);
+    expect(await status(saveGraph(viewer.id, id, graph))).toBe(403);
+    await setAccessMode(owner.id, id, "PUBLIC_EDIT");
+    await openBoard(editor.id, id);
+    await saveGraph(editor.id, id, graph);
+    expect((await openBoard(owner.id, id)).graph).toEqual(graph);
+    await saveGraph(owner.id, id, { nodes: [], edges: [] });
+    expect((await openBoard(owner.id, id)).graph.nodes).toEqual([]);
   });
 });

@@ -181,3 +181,15 @@ export async function openBoard(userId: string | null, id: string): Promise<Open
     return toOpened(row.board, row.ownerName, row.board.accessMode === "PUBLIC_EDIT" ? "GUEST_EDIT" : "GUEST_VIEW");
   });
 }
+
+/**
+ * Saves the diagram. Row-level security decides whether this user may edit the board: for a viewer, or a board
+ * they are not on, the update matches no row.
+ */
+export async function saveGraph(userId: string, id: string, graph: Graph): Promise<{ updatedAt: Date }> {
+  return asUser(userId, async (tx) => {
+    const [row] = await tx.update(boards).set({ graphData: graph }).where(eq(boards.id, id)).returning({ updatedAt: boards.updatedAt });
+    if (!row) throw new AppError(403, "READ_ONLY", "Kamu tidak punya izin mengedit board ini.");
+    return row;
+  });
+}
