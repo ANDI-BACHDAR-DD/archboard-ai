@@ -7,7 +7,7 @@ import {
 } from "@xyflow/react";
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical,
-  AlignVerticalSpaceAround, ArrowLeft, Download, Magnet, PanelLeft, Redo2, Undo2,
+  AlignVerticalSpaceAround, ArrowLeft, Download, Magnet, PanelLeft, Redo2, Undo2, Users,
 } from "lucide-react";
 import Link from "next/link";
 import { DropdownMenu } from "radix-ui";
@@ -33,6 +33,7 @@ import { StickyNodeView } from "./nodes/sticky-node";
 import { TableNodeView } from "./nodes/table-node";
 import { Palette } from "./palette";
 import { useBoardDoc, useBoardRoom, useBoardSync, useCollaborativeGraph, useLocalUndo } from "./collab";
+import { CompilerDrawer } from "./compiler-drawer";
 import { PeerLayer, PresenceBar, SyncBadge } from "./presence";
 
 // Defined once, outside the component: React Flow remounts every node when these objects change identity.
@@ -84,6 +85,7 @@ function Studio({ board, signedIn, viewerName }: { board: StudioBoard; signedIn:
   // Open beside the canvas on wide screens; on phones it would cover the board, so it starts closed there.
   const [paletteOpen, setPaletteOpen] = useState(() => typeof window === "undefined" || window.matchMedia("(min-width: 768px)").matches);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [tabHint, setTabHint] = useState(false);
   const canvas = useRef<HTMLDivElement>(null);
   const { screenToFlowPosition, deleteElements, fitView } = useReactFlow<AppNode, AppEdge>();
   // Fit once every node has been measured. Fitting earlier frames only the nodes with a fixed size (the sections).
@@ -186,12 +188,20 @@ function Studio({ board, signedIn, viewerName }: { board: StudioBoard; signedIn:
               <Magnet aria-hidden /><span className="hidden md:inline">Grid</span>
             </Button>
             <ExportMenu onExport={runExport} />
+            {editable && <CompilerDrawer boardId={board.id} boardTitle={board.title} nodes={nodes} edges={edges} />}
+            {signedIn && editable && <SecondTabButton onOpen={() => setTabHint(true)} />}
             {signedIn
               ? <Button asChild size="sm" variant="outline"><Link href="/dashboard"><ArrowLeft aria-hidden /><span className="hidden sm:inline">Dashboard</span></Link></Button>
               : <Button asChild size="sm"><Link href={`/login?next=${encodeURIComponent(`/board/${board.id}`)}`}>Masuk</Link></Button>}
           </div>
         </header>
 
+        {tabHint && (
+          <p role="status" className="flex items-center gap-3 bg-marker-soft px-4 py-2 text-sm text-marker-dark">
+            <span className="min-w-0 flex-1">Tab baru sudah terbuka. Pindahkan atau ubah sesuatu di salah satu tab, lalu lihat hasilnya muncul di tab yang lain. Kamu akan tampil sebagai dua orang di bilah kehadiran.</span>
+            <button type="button" className="font-semibold underline underline-offset-4" onClick={() => setTabHint(false)}>Tutup</button>
+          </p>
+        )}
         {!board.graphValid && <p role="alert" className="bg-fail-soft px-4 py-2 text-sm text-fail">Isi board ini rusak dan tidak bisa ditampilkan. Board dibuka dalam mode baca supaya isinya tidak tertimpa.</p>}
         {board.graphValid && !editable && (
           <p className="bg-marker-soft px-4 py-2 text-sm text-marker-dark">
@@ -259,6 +269,16 @@ function Studio({ board, signedIn, viewerName }: { board: StudioBoard; signedIn:
         </div>
       </div>
     </StudioProvider>
+  );
+}
+
+/** Opens this same board again in a new tab, so one person can watch two collaborators edit it. */
+function SecondTabButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" title="Buka board ini di tab baru untuk menguji multiplayer sendirian"
+      onClick={() => { window.open(window.location.href, "_blank", "noopener"); onOpen(); }}>
+      <Users aria-hidden /><span className="hidden md:inline">Buka tab ke-2</span>
+    </Button>
   );
 }
 

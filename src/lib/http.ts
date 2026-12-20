@@ -37,9 +37,9 @@ export function route<A extends unknown[]>(name: string, handler: (request: Requ
   };
 }
 
-export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxChars = MAX_BODY): Promise<T> {
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new AppError(413, "TOO_LARGE", "Data yang dikirim terlalu besar.");
+  if (text.length > maxChars) throw new AppError(413, "TOO_LARGE", "Data yang dikirim terlalu besar.");
   let body: unknown;
   try {
     body = JSON.parse(text);
