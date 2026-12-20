@@ -2,12 +2,12 @@
 
 import "@xyflow/react/dist/style.css";
 import {
-  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, Panel, ReactFlow, ReactFlowProvider, useEdgesState, useNodesInitialized, useNodesState, useReactFlow,
+  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, Panel, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow,
   type Connection, type EdgeTypes, type IsValidConnection, type NodeTypes,
 } from "@xyflow/react";
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical,
-  AlignVerticalSpaceAround, ArrowLeft, Download, Magnet, PanelLeft,
+  AlignVerticalSpaceAround, ArrowLeft, Download, Magnet, PanelLeft, Redo2, Undo2,
 } from "lucide-react";
 import Link from "next/link";
 import { DropdownMenu } from "radix-ui";
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { ACCESS_INFO, ROLE_LABEL } from "@/lib/access";
 import type { ViewerRole } from "@/lib/boards";
 import type { AccessMode } from "@/lib/db/schema";
-import { alignNodes, planConnection, toFlow, type AlignMode, type AppEdge, type AppNode } from "@/lib/graph/flow";
+import { alignNodes, planConnection, type AlignMode, type AppEdge, type AppNode } from "@/lib/graph/flow";
 import { KIND_STYLE, NOTE_FILL } from "@/lib/graph/kinds";
 import type { Graph } from "@/lib/graph/schema";
 import { cn } from "@/lib/utils";
@@ -32,7 +32,8 @@ import { SectionNodeView } from "./nodes/section-node";
 import { StickyNodeView } from "./nodes/sticky-node";
 import { TableNodeView } from "./nodes/table-node";
 import { Palette } from "./palette";
-import { SaveStatus, useAutoSave } from "./save";
+import { useBoardDoc, useBoardRoom, useBoardSync, useCollaborativeGraph, useLocalUndo } from "./collab";
+import { PeerLayer, PresenceBar, SyncBadge } from "./presence";
 
 // Defined once, outside the component: React Flow remounts every node when these objects change identity.
 const nodeTypes: NodeTypes = { architecture: ArchitectureNodeView, erdTable: TableNodeView, sticky: StickyNodeView, section: SectionNodeView };
@@ -47,9 +48,11 @@ export type StudioBoard = {
   role: ViewerRole;
   graph: Graph;
   graphValid: boolean;
+  yjsState: string | null;
+  epoch: string;
 };
 
-export default function BoardStudio(props: { board: StudioBoard; signedIn: boolean }) {
+export default function BoardStudio(props: { board: StudioBoard; signedIn: boolean; viewerName: string }) {
   return (
     <ReactFlowProvider>
       <Studio {...props} />
@@ -68,12 +71,15 @@ const ALIGN_TOOLS: { mode: AlignMode; label: string; Icon: typeof AlignStartVert
   { mode: "distributeY", label: "Sebar merata ke bawah", Icon: AlignVerticalSpaceAround },
 ];
 
-function Studio({ board, signedIn }: { board: StudioBoard; signedIn: boolean }) {
+function Studio({ board, signedIn, viewerName }: { board: StudioBoard; signedIn: boolean; viewerName: string }) {
   // A board whose stored diagram failed validation opens read-only: saving the empty fallback would erase it.
-  const editable = (board.role === "OWNER" || board.role === "EDITOR") && board.graphValid;
-  const initial = useMemo(() => toFlow(board.graph), [board.graph]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<AppNode>(initial.nodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<AppEdge>(initial.edges);
+  const editable = (board.role === "OWNER" || board.role === "EDITOR") && board.graphValid && !!board.yjsState;
+  const doc = useBoardDoc(board.yjsState, board.graph);
+  const { nodes, edges, setNodes, setEdges, onNodesChange, onEdgesChange } = useCollaborativeGraph(doc, editable);
+  const history = useLocalUndo(doc, editable);
+  // Live updates need the stored CRDT state to start from; a board without one is shown as saved.
+  const sync = useBoardSync({ doc, boardId: board.id, epoch: board.epoch, editable, live: !!board.yjsState });
+  const room = useBoardRoom({ boardId: board.id, name: viewerName, editor: editable, enabled: signedIn && !!board.yjsState });
   const [snap, setSnap] = useState(true);
   // Open beside the canvas on wide screens; on phones it would cover the board, so it starts closed there.
   const [paletteOpen, setPaletteOpen] = useState(() => typeof window === "undefined" || window.matchMedia("(min-width: 768px)").matches);
@@ -88,7 +94,6 @@ function Studio({ board, signedIn }: { board: StudioBoard; signedIn: boolean }) 
     fitted.current = true;
     void fitView({ padding: "48px" });
   }, [measured, fitView]);
-  const save = useAutoSave(board.id, editable, nodes, edges);
   const studio = useMemo(() => ({ editable, setNodes, setEdges }), [editable, setNodes, setEdges]);
 
   const selectedNodes = nodes.filter((n) => n.selected);
@@ -163,8 +168,15 @@ function Studio({ board, signedIn }: { board: StudioBoard; signedIn: boolean }) 
             <h1 className="truncate font-semibold">{board.title}</h1>
             <p className="truncate text-sm text-muted">Milik {board.ownerName}. {ACCESS_INFO[board.accessMode].label}. Kamu: {ROLE_LABEL[board.role]}.</p>
           </div>
-          {editable && <SaveStatus status={save.status} onRetry={save.retry} />}
+          {editable && <SyncBadge status={sync.status} onRetry={sync.retry} />}
+          {signedIn && <PresenceBar me={room.me} peers={room.peers} />}
           <div className="flex items-center gap-1.5">
+            {editable && (
+              <>
+                <Button variant="ghost" size="icon" aria-label="Urungkan (Ctrl+Z)" title="Urungkan perubahanmu (Ctrl+Z)" disabled={!history.canUndo} onClick={history.undo}><Undo2 aria-hidden /></Button>
+                <Button variant="ghost" size="icon" aria-label="Ulangi (Ctrl+Y)" title="Ulangi (Ctrl+Y)" disabled={!history.canRedo} onClick={history.redo}><Redo2 aria-hidden /></Button>
+              </>
+            )}
             {editable && (
               <Button variant="ghost" size="icon" aria-label="Tampilkan palet" aria-pressed={paletteOpen} onClick={() => setPaletteOpen((v) => !v)} className={cn(paletteOpen && "bg-board")}>
                 <PanelLeft aria-hidden />
@@ -194,7 +206,12 @@ function Studio({ board, signedIn }: { board: StudioBoard; signedIn: boolean }) 
               <Palette onAdd={(item) => { addAtCenter(item); if (window.matchMedia("(max-width: 767px)").matches) setPaletteOpen(false); }} />
             </div>
           )}
-          <div ref={canvas} className="relative min-w-0 flex-1" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
+          <div
+            ref={canvas}
+            className="relative min-w-0 flex-1"
+            onPointerMove={(e) => room.room?.moveCursor(screenToFlowPosition({ x: e.clientX, y: e.clientY }), selectedNodes.map((n) => n.id))}
+            onPointerLeave={() => room.room?.moveCursor(null, [])}
+            onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
             <ReactFlow<AppNode, AppEdge>
               nodes={nodes}
               edges={edges}
@@ -219,6 +236,7 @@ function Studio({ board, signedIn }: { board: StudioBoard; signedIn: boolean }) 
               <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.3} color="#c9d2d9" bgColor="#e7ecef" />
               <MiniMap<AppNode> className="max-md:!hidden" pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} maskColor="rgb(231 236 239 / 0.7)" ariaLabel="Peta mini" />
               <Controls showInteractive={false} position="bottom-left" />
+              <PeerLayer peers={room.peers} cursors={room.cursors} />
               {editable && selectedNodes.length >= 2 && (
                 <Panel position="top-center" className="flex gap-0.5 rounded-lg border bg-paper p-1 shadow-md">
                   {ALIGN_TOOLS.filter((t) => !t.mode.startsWith("distribute") || selectedNodes.length >= 3).map(({ mode, label, Icon }) => (

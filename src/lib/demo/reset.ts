@@ -2,6 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { asServer } from "@/lib/db/client";
 import { boards, profiles } from "@/lib/db/schema";
+import { stateFromGraph } from "@/lib/collab/doc";
 import { graphSchema } from "@/lib/graph/schema";
 import { demoBoards, DEMO_OWNER } from "./data";
 
@@ -30,6 +31,7 @@ export async function resetDemo({ ownerId, olderThanHours }: { ownerId: string; 
       templateType: seed.templateType,
       accessMode: "PUBLIC_EDIT" as const,
       graphData: seed.graph,
+      yjsStateBase64: stateFromGraph(seed.graph),
       isDemo: true,
       createdAt: now,
       updatedAt: new Date(now.getTime() - i * 1000),

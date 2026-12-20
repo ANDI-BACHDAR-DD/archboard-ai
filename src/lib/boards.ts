@@ -1,8 +1,9 @@
 import "server-only";
-import { and, desc, eq, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { asServer, asUser } from "./db/client";
 import { boardCollaborators, boards, profiles, type AccessMode, type BoardRole, type CollaboratorRole } from "./db/schema";
 import { AppError, notFound } from "./errors";
+import { mergeStates, stateFromGraph } from "./collab/doc";
 import { graphSchema, parseGraph, type Graph } from "./graph/schema";
 import { templateGraph } from "./graph/templates";
 import type { CreateBoardInput, RenameBoardInput } from "./validation";
@@ -52,7 +53,7 @@ export async function listBoards(userId: string): Promise<{ own: BoardSummary[];
 export async function createBoard(userId: string, input: CreateBoardInput): Promise<string> {
   const graph = graphSchema.parse(templateGraph(input.templateType));
   return asUser(userId, async (tx) => {
-    const [row] = await tx.insert(boards).values({ ownerId: userId, title: input.title, templateType: input.templateType, graphData: graph }).returning({ id: boards.id });
+    const [row] = await tx.insert(boards).values({ ownerId: userId, title: input.title, templateType: input.templateType, graphData: graph, yjsStateBase64: stateFromGraph(graph) }).returning({ id: boards.id });
     return row!.id;
   });
 }
@@ -71,8 +72,9 @@ export async function duplicateBoard(userId: string, id: string): Promise<string
     const [source] = await tx.select().from(boards).where(eq(boards.id, id));
     if (!source) throw notFound("Board");
     const title = `Salinan ${source.title}`.slice(0, 120);
+    const graph = parseGraph(source.graphData).graph;
     const [row] = await tx.insert(boards).values({
-      ownerId: userId, title, description: source.description, templateType: source.templateType, graphData: parseGraph(source.graphData).graph,
+      ownerId: userId, title, description: source.description, templateType: source.templateType, graphData: graph, yjsStateBase64: stateFromGraph(graph),
     }).returning({ id: boards.id });
     return row!.id;
   });
@@ -143,6 +145,14 @@ export type OpenedBoard = {
   isDemo: boolean;
   updatedAt: Date;
   role: ViewerRole;
+  /** The CRDT document the editor starts from (base64 Yjs update). */
+  yjsState: string | null;
+  /**
+   * Changes whenever the board is rebuilt from scratch (the demo reset deletes and re-inserts it). Browsers keep
+   * their offline copy per epoch, and the server refuses saves from an older one, so a rebuilt board never gets the
+   * old diagram merged back into it.
+   */
+  epoch: string;
 };
 
 /**
@@ -156,7 +166,20 @@ export async function openBoard(userId: string | null, id: string): Promise<Open
     return {
       id: board.id, title: board.title, description: board.description, accessMode: board.accessMode, ownerId: board.ownerId,
       ownerName, graph, graphValid: valid, isDemo: board.isDemo, updatedAt: board.updatedAt, role,
+      yjsState: board.yjsStateBase64, epoch: board.createdAt.toISOString(),
     };
+  };
+  // Boards saved before the realtime editor existed get their CRDT document once, on the server. If each browser
+  // built its own from graph_data, two first visitors would create competing copies of every node.
+  const withState = async (opened: OpenedBoard): Promise<OpenedBoard> => {
+    if (opened.yjsState || !opened.graphValid) return opened;
+    const state = stateFromGraph(opened.graph);
+    const stored = await asServer(async (tx) => {
+      await tx.update(boards).set({ yjsStateBase64: state }).where(and(eq(boards.id, opened.id), isNull(boards.yjsStateBase64)));
+      const [row] = await tx.select({ state: boards.yjsStateBase64 }).from(boards).where(eq(boards.id, opened.id));
+      return row?.state ?? state;
+    });
+    return { ...opened, yjsState: stored };
   };
 
   if (userId) {
@@ -170,7 +193,7 @@ export async function openBoard(userId: string | null, id: string): Promise<Open
         .innerJoin(profiles, eq(profiles.id, boards.ownerId)).where(eq(boards.id, id));
       if (!row) throw notFound("Board");
       return toOpened(row.board, row.ownerName, role);
-    });
+    }).then(withState);
   }
 
   return asServer(async (tx) => {
@@ -179,17 +202,34 @@ export async function openBoard(userId: string | null, id: string): Promise<Open
       .where(and(eq(boards.id, id), ne(boards.accessMode, "PRIVATE")));
     if (!row) throw notFound("Board");
     return toOpened(row.board, row.ownerName, row.board.accessMode === "PUBLIC_EDIT" ? "GUEST_EDIT" : "GUEST_VIEW");
-  });
+  }).then(withState);
 }
 
+export type SaveResult = { savedAt: Date; graphProblem: string | null };
+
 /**
- * Saves the diagram. Row-level security decides whether this user may edit the board: for a viewer, or a board
- * they are not on, the update matches no row.
+ * Saves an editor's CRDT document. The stored document and the incoming one are merged, never replaced, so two
+ * editors saving at once both keep their work. graph_data (the readable copy used by the dashboard and the AI
+ * compiler) is rewritten from the merged document when it passes validation; when it does not (two people created
+ * tables with the same name at the same moment, say), the document is still saved and the problem is reported.
+ * Row-level security decides who may save: for a viewer the locking select finds no row.
  */
-export async function saveGraph(userId: string, id: string, graph: Graph): Promise<{ updatedAt: Date }> {
+export async function saveBoardState(userId: string, id: string, epoch: string, state: string): Promise<SaveResult> {
   return asUser(userId, async (tx) => {
-    const [row] = await tx.update(boards).set({ graphData: graph }).where(eq(boards.id, id)).returning({ updatedAt: boards.updatedAt });
+    const [row] = await tx.select({ state: boards.yjsStateBase64, createdAt: boards.createdAt }).from(boards).where(eq(boards.id, id)).for("update");
     if (!row) throw new AppError(403, "READ_ONLY", "Kamu tidak punya izin mengedit board ini.");
-    return row;
+    if (row.createdAt.toISOString() !== epoch) throw new AppError(409, "STALE_BOARD", "Board ini baru saja dibuat ulang. Muat ulang halaman untuk membuka versi terbaru.");
+    let merged: { state: string; graph: Graph };
+    try {
+      merged = mergeStates(row.state, state);
+    } catch {
+      throw new AppError(422, "INVALID_STATE", "Data diagram rusak dan tidak bisa disimpan.");
+    }
+    if (merged.state.length > 4_000_000) throw new AppError(413, "TOO_LARGE", "Board ini terlalu besar untuk disimpan. Pisahkan sebagian diagram ke board lain.");
+    const parsed = graphSchema.safeParse(merged.graph);
+    const [saved] = await tx.update(boards)
+      .set(parsed.success ? { yjsStateBase64: merged.state, graphData: parsed.data } : { yjsStateBase64: merged.state })
+      .where(eq(boards.id, id)).returning({ updatedAt: boards.updatedAt });
+    return { savedAt: saved!.updatedAt, graphProblem: parsed.success ? null : (parsed.error.issues[0]?.message ?? "Diagram belum valid.") };
   });
 }

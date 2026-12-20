@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
-  // A board's diagram may be up to 2 MB (the database checks the same limit), and it is saved in one server action.
-  experimental: { serverActions: { bodySizeLimit: "2mb" } },
+  // A board is saved as its whole CRDT document, up to 4 MB of base64 (the database checks the same limit).
+  experimental: { serverActions: { bodySizeLimit: "5mb" } },
   headers: async () => [
     {
       source: "/:path*",

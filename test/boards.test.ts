@@ -1,10 +1,12 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { createBoard, deleteBoard, saveGraph, duplicateBoard, listBoards, listCollaborators, openBoard, removeCollaborator, renameBoard, setAccessMode, setCollaboratorRole } from "@/lib/boards";
+import { createBoard, deleteBoard, saveBoardState, duplicateBoard, listBoards, listCollaborators, openBoard, removeCollaborator, renameBoard, setAccessMode, setCollaboratorRole } from "@/lib/boards";
 import { asServer } from "@/lib/db/client";
 import { boards } from "@/lib/db/schema";
 import { AppError } from "@/lib/errors";
 import { graphStats } from "@/lib/graph/geometry";
+import * as Y from "yjs";
+import { fromBase64, readGraph, syncGraphIntoDoc, toBase64 } from "@/lib/collab/doc";
 import { signUp } from "./support/fixtures";
 
 const status = async (promise: Promise<unknown>) => {
@@ -103,21 +105,62 @@ describe("boards", () => {
     expect(await openBoard(owner.id, id)).toMatchObject({ graphValid: false, graph: { nodes: [], edges: [] } });
   });
 
-  it("saves a diagram for the owner and editors, never for viewers", async () => {
+  it("saves CRDT state for the owner and editors, never for viewers, and merges instead of overwriting", async () => {
     const owner = await signUp();
     const editor = await signUp();
     const viewer = await signUp();
     const id = await createBoard(owner.id, { title: "Simpan", templateType: "BLANK" });
-    const graph = { nodes: [{ id: "n1", type: "sticky" as const, position: { x: 1, y: 2 }, data: { text: "hai", color: "yellow" as const } }], edges: [] };
+    const opened = await openBoard(owner.id, id);
+    expect(opened.yjsState).toBeTruthy();
 
+    // Two editors start from the stored document and each adds a note, without seeing the other's.
+    const edit = (text: string) => {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, fromBase64(opened.yjsState!));
+      doc.transact(() => syncGraphIntoDoc(doc, { nodes: [...readGraph(doc).nodes, { id: text, type: "sticky", position: { x: 0, y: 0 }, data: { text, color: "yellow" } }], edges: [] }));
+      return toBase64(Y.encodeStateAsUpdate(doc));
+    };
     await setAccessMode(owner.id, id, "PUBLIC_VIEW");
     await openBoard(viewer.id, id);
-    expect(await status(saveGraph(viewer.id, id, graph))).toBe(403);
+    expect(await status(saveBoardState(viewer.id, id, opened.epoch, edit("viewer")))).toBe(403);
     await setAccessMode(owner.id, id, "PUBLIC_EDIT");
     await openBoard(editor.id, id);
-    await saveGraph(editor.id, id, graph);
-    expect((await openBoard(owner.id, id)).graph).toEqual(graph);
-    await saveGraph(owner.id, id, { nodes: [], edges: [] });
-    expect((await openBoard(owner.id, id)).graph.nodes).toEqual([]);
+    await saveBoardState(editor.id, id, opened.epoch, edit("editor"));
+    await saveBoardState(owner.id, id, opened.epoch, edit("owner"));
+    const after = await openBoard(owner.id, id);
+    expect(after.graph.nodes.map((n) => n.id).sort()).toEqual(["editor", "owner"]);
+
+    // A save from before the board was rebuilt (another epoch) is refused, not merged.
+    expect(await status(saveBoardState(owner.id, id, new Date(0).toISOString(), edit("stale")))).toBe(409);
+    expect(await status(saveBoardState(owner.id, id, opened.epoch, "bm90IHlqcw=="))).toBe(422);
+  });
+
+  it("saves the document but keeps the last valid graph_data when the merged diagram is invalid", async () => {
+    const owner = await signUp();
+    const id = await createBoard(owner.id, { title: "Bentrok", templateType: "ERD" });
+    const opened = await openBoard(owner.id, id);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, fromBase64(opened.yjsState!));
+    const graph = readGraph(doc);
+    // A second table named "users", as two people might create at the same moment.
+    const copy = { ...graph.nodes[0]!, id: "dup", position: { x: 900, y: 0 } };
+    doc.transact(() => syncGraphIntoDoc(doc, { ...graph, nodes: [...graph.nodes, copy] }));
+    const result = await saveBoardState(owner.id, id, opened.epoch, toBase64(Y.encodeStateAsUpdate(doc)));
+    expect(result.graphProblem).toMatch(/Tabel users ada dua kali/);
+    const reopened = await openBoard(owner.id, id);
+    expect(reopened.graph.nodes).toHaveLength(2);
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, fromBase64(reopened.yjsState!));
+    expect(readGraph(stored).nodes).toHaveLength(3);
+  });
+
+  it("gives boards from before the realtime editor a CRDT document on first open", async () => {
+    const owner = await signUp();
+    const id = await createBoard(owner.id, { title: "Lama", templateType: "ARCHITECTURE" });
+    await asServer((tx) => tx.update(boards).set({ yjsStateBase64: null }).where(eq(boards.id, id)));
+    const first = await openBoard(owner.id, id);
+    const second = await openBoard(owner.id, id);
+    expect(first.yjsState).toBeTruthy();
+    expect(second.yjsState).toBe(first.yjsState);
   });
 });
