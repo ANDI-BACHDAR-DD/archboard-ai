@@ -79,7 +79,10 @@ const INSTRUCTIONS: Record<CompileTarget, string> = {
 - Add relations() from "drizzle-orm" for every reference, with one() on the referencing side and many() on the referenced side.
 - For every manyToMany pair add a junction table with a composite primary key.`,
   DOCKER_COMPOSE: `Write docker-compose.yml for local development of architecture.components.
-- Components of kind POSTGRES_DB, REDIS_CACHE, MESSAGE_QUEUE, API_GATEWAY, MICROSERVICE and WORKER become services. Use these images: postgres:16-alpine, redis:7-alpine, rabbitmq:3-management-alpine for queues, nginx:1.27-alpine for gateways. Services you build yourself use build: { context: ./services/<service-name> }.
+- Components of kind POSTGRES_DB, REDIS_CACHE, MESSAGE_QUEUE, API_GATEWAY, MICROSERVICE and WORKER become services.
+- Choose each image from the component's tech tags when they name a product or version (Kafka becomes apache/kafka, PostgreSQL 17 becomes postgres:17-alpine, Redis 7 becomes redis:7-alpine, Kong becomes kong). Only when no tag says, default to postgres:16-alpine, redis:7-alpine, rabbitmq:3-management-alpine and nginx:1.27-alpine.
+- Services you build yourself (microservices, workers) use build: { context: ./services/<service-name> }.
+- Do not write a top-level version key: it is obsolete in Docker Compose v2.
 - CLIENT and EXTERNAL_API components are not containers: list them in "skipped" with a reason.
 - List every component id exactly once, either in "services" (with the service name used in the YAML) or in "skipped".
 - Use connections to write depends_on. For databases, caches and queues add a healthcheck and use depends_on with condition: service_healthy.
