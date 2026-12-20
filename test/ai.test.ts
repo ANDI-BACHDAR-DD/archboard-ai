@@ -1,3 +1,4 @@
+import { APICallError, RetryError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import { compileDiagram, nothingToCompile, toAppError } from "@/lib/ai/compile";
@@ -312,5 +313,33 @@ describe("compileDiagram", () => {
     expect(error).toBeInstanceOf(AppError);
     expect((error as AppError).message).not.toMatch(/sk-secret|project/);
     expect(toAppError(Object.assign(new Error("x"), { name: "TimeoutError" }))).toMatchObject({ status: 504, code: "AI_TIMEOUT" });
+  });
+
+  const busy = () => new APICallError({ message: "This model is currently experiencing high demand.", url: "https://example.test", requestBodyValues: {}, statusCode: 503, isRetryable: true });
+  const overloaded = () => new MockLanguageModelV4({ doGenerate: async () => { throw busy(); } });
+
+  it("uses the next model when the first one is overloaded", async () => {
+    const first = overloaded();
+    const second = fakeModel({ sql: GOOD_SQL, notes: [] });
+    const result = await compileDiagram({ model: [first, second], target: "POSTGRES_SQL", graph });
+    expect(result.warnings).toEqual([]);
+    expect(first.doGenerateCalls).toHaveLength(1);
+    expect(second.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("says the service is busy, not that it failed, when every model is overloaded", async () => {
+    await expect(compileDiagram({ model: [overloaded(), overloaded()], target: "POSTGRES_SQL", graph })).rejects.toMatchObject({ status: 503, code: "AI_BUSY" });
+  });
+
+  it("looks through the SDK's retry wrapper at what the provider said", () => {
+    const wrapped = new RetryError({ message: "Failed after 2 attempts", reason: "maxRetriesExceeded", errors: [busy(), busy()] });
+    expect(toAppError(wrapped)).toMatchObject({ status: 503, code: "AI_BUSY" });
+  });
+
+  it("does not fall back for an error another model would repeat", async () => {
+    const first = new MockLanguageModelV4({ doGenerate: async () => { throw new Error("boom"); } });
+    const second = fakeModel({ sql: GOOD_SQL, notes: [] });
+    await expect(compileDiagram({ model: [first, second], target: "POSTGRES_SQL", graph })).rejects.toMatchObject({ code: "AI_FAILED" });
+    expect(second.doGenerateCalls).toHaveLength(0);
   });
 });

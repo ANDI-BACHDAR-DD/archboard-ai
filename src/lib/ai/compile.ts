@@ -1,4 +1,4 @@
-import { APICallError, generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output, type LanguageModel } from "ai";
+import { APICallError, generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output, RetryError, type LanguageModel } from "ai";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { log } from "@/lib/log";
@@ -11,6 +11,8 @@ import { validateCompose, validateDrizzle, validateSql } from "./validate";
  * model; set GEMINI_MODEL to move to another without a deploy of new code.
  */
 export const DEFAULT_AI_MODEL = "gemini-3.6-flash";
+/** Tried when the main model answers "high demand". Lighter, so it is rarely the one that is overloaded. */
+export const FALLBACK_AI_MODEL = "gemini-3.5-flash-lite";
 export const COMPILE_TARGETS = ["POSTGRES_SQL", "DRIZZLE_TS", "DOCKER_COMPOSE", "ARCH_REVIEW"] as const;
 export type CompileTarget = (typeof COMPILE_TARGETS)[number];
 
@@ -90,7 +92,8 @@ const INSTRUCTIONS: Record<CompileTarget, string> = {
 - Write everything in Indonesian.`,
 };
 
-type Options = { model: LanguageModel; target: CompileTarget; graph: Graph; signal?: AbortSignal };
+/** `model` is tried first. Later entries are used only when the one before answers that it is overloaded. */
+type Options = { model: LanguageModel | LanguageModel[]; target: CompileTarget; graph: Graph; signal?: AbortSignal };
 
 /** True when the diagram holds nothing this target can be built from. Cheaper than asking the model to say so. */
 export function nothingToCompile(target: CompileTarget, semantic: SemanticModel): string | null {
@@ -105,7 +108,9 @@ export function nothingToCompile(target: CompileTarget, semantic: SemanticModel)
 const DEADLINE_MS = 52_000;
 const MIN_RETRY_MS = 14_000;
 
-export async function compileDiagram({ model, target, graph, signal }: Options): Promise<CompileResult> {
+export async function compileDiagram({ model: given, target, graph, signal }: Options): Promise<CompileResult> {
+  const candidates = Array.isArray(given) ? given : [given];
+  const modelName = (m: LanguageModel) => (typeof m === "string" ? m : m.modelId);
   const semantic = extractSemantic(graph);
   const empty = nothingToCompile(target, semantic);
   if (empty) throw new AppError(422, "NOTHING_TO_COMPILE", empty);
@@ -138,22 +143,30 @@ export async function compileDiagram({ model, target, graph, signal }: Options):
   }
 
   async function generateWith<O>(schema: z.ZodType<O>, text: string, timeoutMs: number, outer?: AbortSignal): Promise<O> {
-    try {
-      const { output } = await generateText({
-        model, output: Output.object({ schema }), system: SYSTEM, prompt: text, temperature: 0.2, maxRetries: 1,
-        abortSignal: outer ? AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
-        // "medium" is the one thinking level every Gemini 3 model accepts. Code needs some reasoning, but not the slowest setting.
-        providerOptions: { google: { thinkingConfig: { thinkingLevel: "medium" } } },
-      });
-      return output;
-    } catch (error) {
-      throw toAppError(error);
+    for (const [index, model] of candidates.entries()) {
+      const last = index === candidates.length - 1;
+      try {
+        const { output } = await generateText({
+          model, output: Output.object({ schema }), system: SYSTEM, prompt: text, temperature: 0.2,
+          // With a fallback waiting, retrying an overloaded model only burns the time the fallback needs.
+          maxRetries: last ? 1 : 0,
+          abortSignal: outer ? AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+          // "medium" is the one thinking level every Gemini 3 model accepts. Code needs some reasoning, but not the slowest setting.
+          providerOptions: { google: { thinkingConfig: { thinkingLevel: "medium" } } },
+        });
+        return output;
+      } catch (error) {
+        const failure = toAppError(error);
+        if (failure.code !== "AI_BUSY" || last) throw failure;
+        log("warn", "ai.fallback", { from: modelName(model), to: modelName(candidates[index + 1]!) });
+      }
     }
+    throw new AppError(503, "AI_BUSY", "Layanan AI sedang sibuk. Tunggu sebentar lalu coba lagi.");
   }
 
   const cut = (list: string[], count = 8) => list.map((n) => n.trim().slice(0, 300)).filter(Boolean).slice(0, count);
   const finish = (result: CodeResult | ReviewResult, problems: string[]): CompileResult => {
-    log("info", "ai.compiled", { target, model: typeof model === "string" ? model : model.modelId, attempts, ms: Date.now() - started, problems: problems.length });
+    log("info", "ai.compiled", { target, model: modelName(candidates[0]!), attempts, ms: Date.now() - started, problems: problems.length });
     return { ...result, warnings: problems.slice(0, 10) };
   };
 
@@ -193,6 +206,8 @@ export async function compileDiagram({ model, target, graph, signal }: Options):
 /** What the person sees. The provider's own message can name the model, the quota or the key, so it only goes to the log. */
 export function toAppError(error: unknown): AppError {
   if (error instanceof AppError) return error;
+  // The SDK wraps the provider's answer after its own retries. What matters is what the provider said last.
+  if (RetryError.isInstance(error)) return toAppError(error.lastError);
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return new AppError(504, "AI_TIMEOUT", "AI terlalu lama menjawab. Coba lagi, atau kompilasi diagram yang lebih kecil.");
   }

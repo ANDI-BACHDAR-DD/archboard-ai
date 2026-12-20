@@ -9,7 +9,7 @@ import { readJson, route } from "@/lib/http";
 import { log } from "@/lib/log";
 import { rateLimit } from "@/lib/rate-limit";
 import { COMPILE_TARGETS, compileDiagram, storedOutput } from "@/lib/ai/compile";
-import { geminiModel } from "@/lib/ai/model";
+import { geminiModels } from "@/lib/ai/model";
 
 export const dynamic = "force-dynamic";
 // A compile can take two model calls. Vercel stops the function at this limit, so the code keeps its own 52 s deadline below it.
@@ -32,7 +32,7 @@ export const POST = route("ai.compile", async (request) => {
   if (!access?.view) throw notFound("Board");
   if (!access.edit) throw new AppError(403, "FORBIDDEN", "Hanya pemilik dan editor yang bisa memakai kompiler AI.");
 
-  const model = geminiModel();
+  const model = geminiModels();
   await rateLimit("ai:user", userId, PER_USER.limit, PER_USER.window);
   await rateLimit("ai:app", "all", PER_APP.limit, PER_APP.window);
 
