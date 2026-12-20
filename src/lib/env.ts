@@ -12,6 +12,8 @@ const schema = z.object({
   DEMO_PASSWORD: optional,
   // Used from phase 4 by the AI compiler. Pages work without it.
   GEMINI_API_KEY: optional,
+  // Overrides the default model when Google retires one. See DEFAULT_AI_MODEL in src/lib/ai/compile.ts.
+  GEMINI_MODEL: optional,
 });
 
 export type Env = z.infer<typeof schema>;

@@ -35,7 +35,7 @@ flowchart LR
     SA["Server Action<br/>simpan ke cloud"]
     AI["POST /api/ai/compile"]
   end
-  GM["Gemini 2.5 Flash"]
+  GM["Gemini Flash"]
   PR <-->|"yjs-update, yjs-sync-step"| RT
   YD -->|"2,5 detik setelah edit terakhir"| SA --> PG
   RF -->|"graf saat ini"| AI
@@ -91,7 +91,7 @@ sequenceDiagram
   participant U as Drawer
   participant API as /api/ai/compile
   participant DB as PostgreSQL dengan RLS
-  participant G as Gemini 2.5 Flash
+  participant G as Gemini Flash
   U->>API: boardId, target, graf
   API->>DB: can_edit(board)?
   API->>API: rate limit, validasi graf, ekstrak JSON semantik
@@ -153,6 +153,7 @@ Tabel: `profiles`, `boards` (termasuk `graph_data` dan `yjs_state_base64`), `boa
 
 - **Tanpa `SUPABASE_SERVICE_ROLE_KEY`.** Server terhubung sebagai `archboard_app` lewat `DATABASE_URL`. Service role key melewati semua RLS, jadi kalau bocor seluruh proyek Supabase terbuka, termasuk aplikasi lain di proyek yang sama.
 - **Supabase dipakai bersama aplikasi lain**, dengan schema `archboard`, `archboard_private`, dan `archboard_realtime` sendiri. Tidak ada trigger pendaftaran di `auth.users`; profil dibuat oleh `ensure_profile()` saat pertama kali pengguna membuka dashboard atau board.
+- **Model `gemini-3.6-flash`, bukan `gemini-2.5-flash`.** Google menolak kunci API baru untuk 2.5 Flash ("no longer available to new users"), dan ini terbukti saat uji di produksi. Variabel opsional `GEMINI_MODEL` mengganti model tanpa mengubah kode kalau Google menghentikan yang ini juga.
 - **`generateText` dengan `Output.object`, bukan `generateObject`.** Di AI SDK 7 yang terpasang, `generateObject` sudah ditandai deprecated dan menulis peringatan di log setiap panggilan. Pengganti yang disarankan memberi hasil terstruktur yang sama dengan skema Zod yang sama.
 - **Hasil AI divalidasi dan diperbaiki satu kali** sebelum ditampilkan (lihat Kompiler AI). PRD hanya menyebut keluaran terstruktur.
 - **Tamu tanpa akun tidak bisa mengedit.** PRD menyebut "named guest". Itu butuh anonymous sign-in Supabase, yang berlaku untuk seluruh proyek Supabase. Tamu bisa menonton board publik secara live; untuk mengedit, mereka masuk dulu.
@@ -181,6 +182,7 @@ Jalankan migrasi di `supabase/migrations` berurutan di proyek Supabase, lalu `su
 | `DATABASE_URL` | ya | Transaction pooler (port 6543) untuk role `archboard_app` |
 | `DEMO_PASSWORD` | untuk tombol demo | Kata sandi `demo@archboard.dev` |
 | `GEMINI_API_KEY` | untuk kompiler AI | Kunci Google AI Studio. Tanpa ini halaman lain tetap jalan dan kompiler menjawab 503 |
+| `GEMINI_MODEL` | tidak | Kosong berarti `gemini-3.6-flash` |
 | `APP_URL` | tidak | Alamat publik untuk tautan email |
 | `NEXT_PUBLIC_GOOGLE_LOGIN` | tidak | `true` setelah login Google diatur |
 

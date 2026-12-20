@@ -6,7 +6,11 @@ import type { Graph } from "@/lib/graph/schema";
 import { extractSemantic, MAX_SEMANTIC_CHARS, type SemanticModel } from "./semantic";
 import { validateCompose, validateDrizzle, validateSql } from "./validate";
 
-export const AI_MODEL_ID = "gemini-2.5-flash";
+/**
+ * The PRD names gemini-2.5-flash, but Google no longer lets new API keys call it. This is the current stable Flash
+ * model; set GEMINI_MODEL to move to another without a deploy of new code.
+ */
+export const DEFAULT_AI_MODEL = "gemini-3.6-flash";
 export const COMPILE_TARGETS = ["POSTGRES_SQL", "DRIZZLE_TS", "DOCKER_COMPOSE", "ARCH_REVIEW"] as const;
 export type CompileTarget = (typeof COMPILE_TARGETS)[number];
 
@@ -138,7 +142,8 @@ export async function compileDiagram({ model, target, graph, signal }: Options):
       const { output } = await generateText({
         model, output: Output.object({ schema }), system: SYSTEM, prompt: text, temperature: 0.2, maxRetries: 1,
         abortSignal: outer ? AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
-        providerOptions: { google: { thinkingConfig: { thinkingBudget: target === "ARCH_REVIEW" ? 2048 : 1024 } } },
+        // "medium" is the one thinking level every Gemini 3 model accepts. Code needs some reasoning, but not the slowest setting.
+        providerOptions: { google: { thinkingConfig: { thinkingLevel: "medium" } } },
       });
       return output;
     } catch (error) {
@@ -148,7 +153,7 @@ export async function compileDiagram({ model, target, graph, signal }: Options):
 
   const cut = (list: string[], count = 8) => list.map((n) => n.trim().slice(0, 300)).filter(Boolean).slice(0, count);
   const finish = (result: CodeResult | ReviewResult, problems: string[]): CompileResult => {
-    log("info", "ai.compiled", { target, model: AI_MODEL_ID, attempts, ms: Date.now() - started, problems: problems.length });
+    log("info", "ai.compiled", { target, model: typeof model === "string" ? model : model.modelId, attempts, ms: Date.now() - started, problems: problems.length });
     return { ...result, warnings: problems.slice(0, 10) };
   };
 
